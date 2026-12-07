@@ -11,9 +11,7 @@ Pairpane keeps the parts of Finder that feel like the Mac (Quick Look, tags, nat
 
 ## Screenshots
 
-<!-- TODO: add these under docs/images/ and embed them here. -->
-
-Screenshots are coming. Planned: dual pane in list view, icon view with thumbnails, the sidebar with custom groups and tags, and recursive search results.
+![Pairpane in dual-pane list view, with tags and a custom sidebar group](docs/images/dual-pane.png)
 
 ## Features at a glance
 
