@@ -972,6 +972,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             return isDual && hasSelection && !isEditingText && workspaceState.inactivePane.currentURL != nil
                 && !workspaceState.inactivePane.isTrash
         case #selector(paste(_:)), #selector(pasteByMoving(_:)), #selector(pasteAsSymlink(_:)):
+            // Text fields take a plain Paste themselves, but not these two.
+            if isEditingText, action != #selector(paste(_:)) { return false }
             return pane.currentURL != nil && !pane.isTrash
                 && NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
         case #selector(newFolder(_:)), #selector(newFile(_:)): return pane.currentURL != nil && !pane.isTrash
