@@ -16,6 +16,7 @@ struct AppSettingsTests {
             let settings = AppSettings(defaults: defaults)
             #expect(settings.summonMode == .summonToCurrentSpace)
             #expect(!settings.showHiddenFiles)
+            #expect(settings.extractsArchivesOnOpen)
             #expect(settings.hiddenSidebarSections.isEmpty)
             #expect(settings.sidebarSectionOrder == SidebarSection.ID.builtIn)
             #expect(settings.appURLs[.terminal]?.lastPathComponent == "Terminal.app")
@@ -30,6 +31,7 @@ struct AppSettingsTests {
             let settings = AppSettings(defaults: defaults)
             settings.summonMode = .switchToWindowSpace
             settings.showHiddenFiles = true
+            settings.extractsArchivesOnOpen = false
             settings.hiddenSidebarSections = [.tags, .recents]
             settings.sidebarSectionOrder = [.favorites, .devices, .tags, .recents]
             settings.fileListColumns.setShown(true, for: .tags)
@@ -41,6 +43,7 @@ struct AppSettingsTests {
             #expect(relaunched.summonMode == .switchToWindowSpace)
             #expect(SummonMode.current(in: defaults) == .switchToWindowSpace)
             #expect(relaunched.showHiddenFiles)
+            #expect(!relaunched.extractsArchivesOnOpen)
             #expect(relaunched.hiddenSidebarSections == [.tags, .recents])
             #expect(relaunched.sidebarSectionOrder == [.favorites, .devices, .tags, .recents])
             #expect(relaunched.fileListColumns == settings.fileListColumns)

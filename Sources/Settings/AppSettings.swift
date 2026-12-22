@@ -15,6 +15,7 @@ final class AppSettings {
         static let fileListColumns = "fileListColumns"
         static let calculatesFolderSizes = "calculateAllSizes"
         static let showsTrashInSidebar = "showsTrashInSidebar"
+        static let extractsArchivesOnOpen = "extractsArchivesOnOpen"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -59,6 +60,12 @@ final class AppSettings {
         didSet { defaults.set(showsTrashInSidebar, forKey: Keys.showsTrashInSidebar) }
     }
 
+    /// Opening an archive extracts it in Pairpane instead of Archive Utility (on by default). Archives with
+    /// another default app still open in that; see `FileBrowser.openSelection`.
+    var extractsArchivesOnOpen: Bool {
+        didSet { defaults.set(extractsArchivesOnOpen, forKey: Keys.extractsArchivesOnOpen) }
+    }
+
     /// The apps behind Open in Terminal / Editor as `ExternalApp.appURL` resolves them (no editor = none chosen).
     private(set) var appURLs: [ExternalApp: URL] = [:]
 
@@ -76,6 +83,7 @@ final class AppSettings {
             .flatMap { try? JSONDecoder().decode(FileListColumns.self, from: $0) } ?? FileListColumns()
         calculatesFolderSizes = defaults.bool(forKey: Keys.calculatesFolderSizes)
         showsTrashInSidebar = defaults.bool(forKey: Keys.showsTrashInSidebar)
+        extractsArchivesOnOpen = defaults.object(forKey: Keys.extractsArchivesOnOpen) as? Bool ?? true
         refreshAppURLs()
     }
 

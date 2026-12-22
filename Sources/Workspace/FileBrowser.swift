@@ -38,7 +38,8 @@ extension FileBrowser {
         beginRenaming(item.url)
     }
 
-    /// Browses into the first selected folder (at any depth); opens selected files and packages with their default app.
+    /// Browses into the first selected folder (at any depth); opens selected files and packages with their default app,
+    /// except that archives are extracted here instead of by Archive Utility (`AppSettings.extractsArchivesOnOpen`).
     func openSelection() {
         let selected = selectedItems
         guard selected.contains(where: \.isSymbolicLink) else {
@@ -62,12 +63,27 @@ extension FileBrowser {
     }
 
     private func open(_ targets: [(url: URL, isFolder: Bool)]) {
+        // Like the Extract command, only where the results can be shown.
+        let canExtract = AppSettings.shared.extractsArchivesOnOpen && pane.currentURL != nil && !pane.isTrash
+        var archives: [URL] = []
         for file in targets where !file.isFolder {
-            NSWorkspace.shared.open(file.url)
+            if canExtract, Self.opensInArchiveUtility(file.url) {
+                archives.append(file.url)
+            } else {
+                NSWorkspace.shared.open(file.url)
+            }
         }
+        if !archives.isEmpty { performOperation?(.extract(archives)) }
         if let folder = targets.first(where: \.isFolder) {
             pane.navigate(to: folder.url)
         }
+    }
+
+    /// Whether `url` is an archive Extract supports whose default app is macOS's Archive Utility.
+    private static func opensInArchiveUtility(_ url: URL) -> Bool {
+        guard Archive.stem(of: url.lastPathComponent) != nil,
+              let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return false }
+        return Bundle(url: app)?.bundleIdentifier == "com.apple.archiveutility"
     }
 
     /// The right-click menu's items for `selection` (`FileContextMenu`). They have no target: they go

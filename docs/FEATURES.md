@@ -48,7 +48,7 @@ What the app can do today, grouped by area. User-facing: what you can do and how
 - File ▸ Eject “Name” (⌘E) ejects the drive or share holding the selected item, or else the active pane's folder; the pane then moves off the gone volume.
 - Empty Trash… (app menu, ⇧⌘⌫) asks for confirmation (with the item count), then permanently deletes everything in the Trash, including items trashed from other volumes (the Trash view lists only the startup disk's). Without Full Disk Access it explains how to grant it.
 - Compress (File menu, context menu): a zip next to the items, named like Finder's (`Name.zip`, `Archive.zip` for several, `… 2.zip` if taken). Hold ⌥ for Compress with Password…: asks for a single-line password twice (up to 80 bytes) and makes an encrypted zip, with AES-256 (default; opens in Pairpane and apps such as 7-Zip or Keka) or ZipCrypto (weak, but opens almost anywhere). Encrypted zips don't keep Finder tags, comments and other extended attributes. Disabled in tag/search views.
-- Extract (File menu, context menu of archives): unpacks each selected `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz`/`.tbz2`, `.tar.xz`/`.txz` or `.aar` next to it and selects the result: the item itself if the archive holds just one, else a folder named after the archive (`… 2` if taken). Password-protected zips (ZipCrypto, AES) ask for their password, again if it's wrong. Undoable. Opening an archive still uses its default app. Disabled in tag/search views and the Trash.
+- Extract (File menu, context menu of archives): unpacks each selected `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz`/`.tbz2`, `.tar.xz`/`.txz` or `.aar` next to it and selects the result: the item itself if the archive holds just one, else a folder named after the archive (`… 2` if taken). Password-protected zips (ZipCrypto, AES) ask for their password, again if it's wrong. Undoable. Disabled in tag/search views and the Trash. Opening an archive (double-click, ⌘↓) extracts it the same way if its default app is Archive Utility; turn this off in Settings ▸ General. Archives with another default app, or in tag/search views and the Trash, open in their default app.
 - Undo / Redo (⌘Z / ⇧⌘Z) for copy, move, paste as symlink, rename, trash, new folder/file, compress, extract. If one is stopped or fails partway, the items it finished can be undone. Delete Immediately can't be undone.
 - Conflict sheet: Keep Both, Replace, Skip, Stop, with "Apply to All" for multi-item operations.
 - Progress sheet with Cancel for operations longer than ~0.5s; results are selected afterwards.
@@ -82,7 +82,7 @@ What the app can do today, grouped by area. User-facing: what you can do and how
 - Missing folders on restore fall back to the nearest existing parent (or Home), with a short banner in the pane.
 
 ## Settings (⌘,)
-- General: summon mode, default for showing hidden files, Terminal and editor apps, Install Command-Line Tool….
+- General: summon mode, default for showing hidden files, Extract archives when opening them (on by default), Terminal and editor apps, Install Command-Line Tool….
 - Sidebar: show/hide and reorder the built-in sections; Show Trash in Favorites (off by default).
 - Columns: which file list columns show (both panes); Calculate all sizes.
 - Default Viewer: set Pairpane as the default file viewer for other apps' "Show in Finder" reveals, and restore Finder; also shows (read-only) which app opens folders. Limits in `README.md`.

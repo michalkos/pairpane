@@ -73,7 +73,7 @@ struct SettingsView: View {
         /// Fixed content height; the window resizes to it when switching tabs.
         var height: CGFloat {
             switch self {
-            case .general: 400
+            case .general: 455
             case .sidebar: 360
             case .columns: 470
             case .defaultViewer: 225
@@ -104,6 +104,10 @@ struct SettingsView: View {
             Toggle(isOn: $settings.showHiddenFiles) {
                 Text("Show hidden files")
                 Text("Applies to both panes now; ⇧⌘. toggles a single pane.")
+            }
+            Toggle(isOn: $settings.extractsArchivesOnOpen) {
+                Text("Extract archives when opening them")
+                Text("Instead of Archive Utility. Archives set to open in another app still do.")
             }
             Section("Open in") {
                 appRow("Terminal", .terminal)
