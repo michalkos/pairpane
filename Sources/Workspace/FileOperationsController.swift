@@ -149,14 +149,15 @@ final class FileOperationsController {
     }
 
     /// Runs `operation` after everything queued before it and registers its undo. Returns the resulting
-    /// URLs (already selected in panes showing them), or nil if it failed (an alert was shown) or was cancelled.
+    /// URLs (already selected in panes showing them), or nil if it failed (an alert was shown) or was cancelled;
+    /// the items completed until then can still be undone.
     @discardableResult
     func run(_ operation: FileOperation, in workspace: WorkspaceState) async -> [URL]? {
-        guard let changes = await execute(operation, in: workspace) else { return nil }
-        if let undo = operation.undo(after: changes) {
+        let outcome = await execute(operation, in: workspace)
+        if let undo = operation.undo(after: outcome.changes) {
             registerUndo(Task { undo }, name: operation.actionName, in: workspace)
         }
-        return changes.map(\.to)
+        return outcome.error == nil ? outcome.changes.map(\.to) : nil
     }
 
     /// Registers `operation` (resolved once the operation it reverts has finished) as the next undo,
@@ -166,15 +167,15 @@ final class FileOperationsController {
     private func registerUndo(_ operation: Task<FileOperation?, Never>, name: String, in workspace: WorkspaceState?) {
         undoManager.registerUndo(withTarget: self) { [weak workspace] controller in
             controller.registerUndo(Task {
-                guard let undo = await operation.value, let changes = await controller.execute(undo, in: workspace) else { return nil }
-                return undo.undo(after: changes)
+                guard let undo = await operation.value else { return nil }
+                return undo.undo(after: await controller.execute(undo, in: workspace).changes)
             }, name: name, in: workspace)
         }
         undoManager.setActionName(name)
     }
 
-    /// Runs `operation` with conflict, progress and error UI; returns its changes, or nil on failure/cancel.
-    private func execute(_ operation: FileOperation, in workspace: WorkspaceState?) async -> [FileMove]? {
+    /// Runs `operation` with conflict, progress and error UI.
+    private func execute(_ operation: FileOperation, in workspace: WorkspaceState?) async -> FileOperationOutcome {
         let offerApplyToAll = operation.sources.count > 1
         let job = await queue.enqueue(operation) { [weak self] conflict in
             await self?.resolve(conflict, of: operation, offerApplyToAll: offerApplyToAll)
@@ -191,26 +192,15 @@ final class FileOperationsController {
             return presentProgress(progress)
         }
 
-        let outcome: Result<[FileMove], any Error>
-        do {
-            outcome = .success(try await job.changes())
-        } catch {
-            outcome = .failure(error)
-        }
+        let outcome = await job.outcome()
         sheet.cancel()
         updates.cancel()
         if let shown = try? await sheet.value { window?.endSheet(shown) }
 
-        switch outcome {
-        case .success(let changes):
-            if operation.revealsResults, let workspace { await select(changes.map(\.to), in: workspace) }
-            return changes
-        case .failure(is CancellationError):
-            return nil // Cancel / "Stop": the user already knows
-        case .failure(let error):
-            showError(error, for: operation)
-            return nil
-        }
+        if operation.revealsResults, let workspace { await select(outcome.changes.map(\.to), in: workspace) }
+        // Cancel / "Stop": the user already knows.
+        if let error = outcome.error, !(error is CancellationError) { showError(error, for: operation) }
+        return outcome
     }
 
     // MARK: Conflicts

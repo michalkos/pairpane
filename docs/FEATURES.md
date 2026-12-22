@@ -48,7 +48,7 @@ What the app can do today, grouped by area. User-facing: what you can do and how
 - File ▸ Eject “Name” (⌘E) ejects the drive or share holding the selected item, or else the active pane's folder; the pane then moves off the gone volume.
 - Empty Trash… (app menu, ⇧⌘⌫) asks for confirmation (with the item count), then permanently deletes everything in the Trash, including items trashed from other volumes (the Trash view lists only the startup disk's). Without Full Disk Access it explains how to grant it.
 - Compress (File menu, context menu): a zip next to the items, named like Finder's (`Name.zip`, `Archive.zip` for several, `… 2.zip` if taken). Hold ⌥ for Compress with Password…: asks for the password twice (up to 80 bytes) and makes an encrypted (ZipCrypto, weak) zip. Disabled in tag/search views.
-- Undo / Redo (⌘Z / ⇧⌘Z) for copy, move, paste as symlink, rename, trash, new folder/file, compress. Delete Immediately can't be undone.
+- Undo / Redo (⌘Z / ⇧⌘Z) for copy, move, paste as symlink, rename, trash, new folder/file, compress. If one is stopped or fails partway, the items it finished can be undone. Delete Immediately can't be undone.
 - Conflict sheet: Keep Both, Replace, Skip, Stop, with "Apply to All" for multi-item operations.
 - Progress sheet with Cancel for operations longer than ~0.5s; results are selected afterwards.
 - Copies within one APFS volume are copy-on-write clones: near-instant and take no extra space until edited. Copies to another volume show byte progress.

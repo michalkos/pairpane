@@ -51,6 +51,7 @@ struct FileMove: Sendable, Equatable {
 extension FileOperation {
     /// The operation that reverts this one, given the `FileMove`s it produced; nil if there's nothing
     /// to undo or it can't be undone (delete). Copies, symlinks, new folders/files and archives go to the Trash, like Finder's undo.
+    /// `changes` may cover only the first items, if the operation was stopped or failed partway.
     func undo(after changes: [FileMove]) -> FileOperation? {
         switch self {
         case .copy, .symlink, .newFolder, .newFile, .compress:
@@ -61,7 +62,8 @@ extension FileOperation {
         case .delete:
             return nil
         case .setTags(let tagChanges):
-            return .setTags(tagChanges.map { TagChange(url: $0.url, old: $0.new, new: $0.old) })
+            let done = tagChanges.prefix(changes.count) // one change per item, in order
+            return done.isEmpty ? nil : .setTags(done.map { TagChange(url: $0.url, old: $0.new, new: $0.old) })
         }
     }
 }
@@ -132,19 +134,33 @@ extension FileOperationError: LocalizedError {
     }
 }
 
+/// What an operation did: the items it completed, and what ended it early, if anything.
+struct FileOperationOutcome: Sendable {
+    var changes: [FileMove] = []
+    /// `CancellationError` on cancel or "Stop". `changes` were still made.
+    var error: (any Error)?
+}
+
 /// A queued operation. Read `progress` for UI, await `result()` for the resulting URLs, `cancel()` to stop.
 struct FileOperationJob: Sendable {
     let operation: FileOperation
     /// Latest-value stream of progress; finishes when the job ends.
     let progress: AsyncStream<FileOperationProgress>
-    let task: Task<[FileMove], any Error>
+    let task: Task<FileOperationOutcome, Never>
 
     /// URLs of the items the operation produced (copies, moved/renamed items, trashed locations,
     /// the new folder; none for a delete), excluding skipped ones. Throws `CancellationError` on cancel or "Stop".
     func result() async throws -> [URL] { try await changes().map(\.to) }
 
     /// Like `result()`, paired with each item's source; feed to `FileOperation.undo(after:)`.
-    func changes() async throws -> [FileMove] { try await task.value }
+    func changes() async throws -> [FileMove] {
+        let outcome = await outcome()
+        if let error = outcome.error { throw error }
+        return outcome.changes
+    }
+
+    /// Like `changes()`, but with the items completed before an error or cancel, too.
+    func outcome() async -> FileOperationOutcome { await task.value }
 
     /// Cancels the job; a copy in progress stops mid-file and its partial destination is removed.
     func cancel() { task.cancel() }
@@ -176,13 +192,12 @@ actor FileOperationQueue {
             of: FileOperationProgress.self, bufferingPolicy: .bufferingNewest(1)
         )
         let previous = tail, runner = runner
-        let task = Task<[FileMove], any Error> {
+        let task = Task<FileOperationOutcome, Never> {
             defer { continuation.finish() }
             await previous?.value
-            try Task.checkCancellation()
-            return try await runner.run(operation, resolveConflict: resolveConflict) { continuation.yield($0) }
+            return await runner.run(operation, resolveConflict: resolveConflict) { continuation.yield($0) }
         }
-        tail = Task { _ = await task.result }
+        tail = Task { _ = await task.value }
         return FileOperationJob(operation: operation, progress: stream, task: task)
     }
 }
@@ -197,28 +212,43 @@ struct FileOperationRunner: Sendable {
         _ operation: FileOperation,
         resolveConflict: ConflictResolver,
         report: @Sendable (FileOperationProgress) -> Void
-    ) async throws -> [FileMove] {
+    ) async -> FileOperationOutcome {
+        var outcome = FileOperationOutcome()
+        do {
+            try Task.checkCancellation()
+            try await perform(operation, resolveConflict: resolveConflict, report: report, changes: &outcome.changes)
+        } catch {
+            outcome.error = error
+        }
+        return outcome
+    }
+
+    /// Appends each item to `changes` as it's completed, so they're known if a later one throws.
+    private func perform(
+        _ operation: FileOperation,
+        resolveConflict: ConflictResolver,
+        report: @Sendable (FileOperationProgress) -> Void,
+        changes: inout [FileMove]
+    ) async throws {
         switch operation {
         case .copy(let sources, let folder):
-            return try await transfer(sources, into: folder, as: .copy, resolveConflict: resolveConflict, report: report)
+            try await transfer(sources, into: folder, as: .copy, resolveConflict: resolveConflict, report: report, changes: &changes)
         case .move(let sources, let folder):
-            return try await transfer(sources, into: folder, as: .move, resolveConflict: resolveConflict, report: report)
+            try await transfer(sources, into: folder, as: .move, resolveConflict: resolveConflict, report: report, changes: &changes)
         case .symlink(let sources, let folder):
-            return try await transfer(sources, into: folder, as: .symlink, resolveConflict: resolveConflict, report: report)
+            try await transfer(sources, into: folder, as: .symlink, resolveConflict: resolveConflict, report: report, changes: &changes)
         case .rename(let url, let name):
-            return [FileMove(from: url, to: try rename(url, to: name))]
+            changes.append(FileMove(from: url, to: try rename(url, to: name)))
         case .trash(let urls):
             var progress = FileOperationProgress(totalItems: urls.count)
-            var results: [FileMove] = []
             for url in urls {
                 try Task.checkCancellation()
                 progress.currentItem = url
                 report(progress)
-                results.append(FileMove(from: url, to: try trashItem(url) ?? url))
+                changes.append(FileMove(from: url, to: try trashItem(url) ?? url))
                 progress.completedItems += 1
                 report(progress)
             }
-            return results
         case .delete(let urls):
             var progress = FileOperationProgress(totalItems: urls.count)
             for url in urls {
@@ -229,7 +259,6 @@ struct FileOperationRunner: Sendable {
                 progress.completedItems += 1
                 report(progress)
             }
-            return []
         case .newFolder(let parent, let name):
             try Self.validate(name)
             let folderName = Self.keepBothName(for: name, splitExtension: false) {
@@ -238,7 +267,7 @@ struct FileOperationRunner: Sendable {
             let url = parent.appending(path: folderName, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
             report(FileOperationProgress(completedItems: 1, totalItems: 1, currentItem: url))
-            return [FileMove(from: url, to: url)]
+            changes.append(FileMove(from: url, to: url))
         case .newFile(let parent, let name):
             try Self.validate(name)
             let fileName = Self.keepBothName(for: name, splitExtension: true) {
@@ -247,34 +276,32 @@ struct FileOperationRunner: Sendable {
             let url = parent.appending(path: fileName, directoryHint: .notDirectory)
             try Data().write(to: url, options: .withoutOverwriting)
             report(FileOperationProgress(completedItems: 1, totalItems: 1, currentItem: url))
-            return [FileMove(from: url, to: url)]
+            changes.append(FileMove(from: url, to: url))
         case .compress(let urls, let password):
-            guard !urls.isEmpty else { return [] }
+            guard !urls.isEmpty else { return }
             let archive = try await Archive.create(urls, password: password, report: report)
-            return [FileMove(from: archive, to: archive)]
+            changes.append(FileMove(from: archive, to: archive))
         case .setTags(let tagChanges):
-            return try tagChanges.map { change in
+            for change in tagChanges {
                 try Task.checkCancellation()
                 var url = change.url
                 var values = URLResourceValues()
                 values.tagNames = change.new
                 try url.setResourceValues(values)
-                return FileMove(from: change.url, to: change.url)
+                changes.append(FileMove(from: change.url, to: change.url))
             }
         case .restore(let moves):
             var progress = FileOperationProgress(totalItems: moves.count)
-            var results: [FileMove] = []
             for move in moves {
                 try Task.checkCancellation()
                 progress.currentItem = move.from
                 report(progress)
                 if Self.exists(move.to) { throw FileOperationError.alreadyExists(move.to.lastPathComponent) }
                 try FileManager.default.moveItem(at: move.from, to: move.to)
-                results.append(move)
+                changes.append(move)
                 progress.completedItems += 1
                 report(progress)
             }
-            return results
         }
     }
 
@@ -287,8 +314,9 @@ struct FileOperationRunner: Sendable {
         into folder: URL,
         as kind: TransferKind,
         resolveConflict: ConflictResolver,
-        report: @Sendable (FileOperationProgress) -> Void
-    ) async throws -> [FileMove] {
+        report: @Sendable (FileOperationProgress) -> Void,
+        changes: inout [FileMove]
+    ) async throws {
         // Only byte copies are sized up front: renames and clones finish without copying data.
         let canClone = Self.supportsCloning(folder)
         let methods = sources.map { source -> TransferMethod in
@@ -301,7 +329,6 @@ struct FileOperationRunner: Sendable {
         report(progress)
 
         var standingDecision: ConflictDecision.Resolution?
-        var results: [FileMove] = []
         for (source, method) in zip(sources, methods) {
             try Task.checkCancellation()
             progress.currentItem = source
@@ -373,10 +400,9 @@ struct FileOperationRunner: Sendable {
             }
             // A move by copying: the source goes only once its copy is in place.
             if kind == .move, method == .copy { try FileManager.default.removeItem(at: source) }
-            results.append(FileMove(from: source, to: destination))
+            changes.append(FileMove(from: source, to: destination))
             if let leftover { throw FileOperationError.replacedItemNotDeleted(destination, leftover: leftover) }
         }
-        return results
     }
 
     /// How `transfer` puts one source into the destination folder.

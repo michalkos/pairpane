@@ -127,9 +127,9 @@ struct FileOperationQueueTests {
         let queue = FileOperationQueue()
         let operation = FileOperation.setTags([TagChange(url: a, old: [], new: ["Red", "work"])])
 
-        _ = try await queue.enqueue(operation).result()
+        let changes = try await queue.enqueue(operation).changes()
         #expect(try tags() == ["Red", "work"])
-        let undo = try #require(operation.undo(after: []))
+        let undo = try #require(operation.undo(after: changes))
         _ = try await queue.enqueue(undo).result()
         #expect(try tags().isEmpty)
     }
@@ -437,6 +437,25 @@ struct FileOperationQueueTests {
         await #expect(throws: CancellationError.self) { try await job.result() }
         #expect(try names(dst) == ["a.txt"])
         #expect(contents(dst.appending(path: "a.txt")) == "old")
+    }
+
+    /// Items done before "Stop" or an error are reported, so they can be undone.
+    @Test func partialOutcomeKeepsCompletedItems() async throws {
+        let a = try dir.file("src/a.txt"), b = try dir.file("src/b.txt")
+        try dir.file("dst/b.txt")
+        let link = FileOperation.symlink([a, b], into: dst)
+        let stopped = await FileOperationQueue()
+            .enqueue(link, resolveConflict: Recorder().resolver(.init(resolution: .stop))).outcome()
+        #expect(stopped.error is CancellationError)
+        #expect(stopped.changes == [FileMove(from: a, to: dst.appending(path: "a.txt"))])
+        #expect(link.undo(after: stopped.changes) == .trash([dst.appending(path: "a.txt")]))
+
+        let gone = src.appending(path: "gone.txt")
+        let tag = FileOperation.setTags([a, gone, b].map { TagChange(url: $0, old: [], new: ["Red"]) })
+        let failed = await FileOperationQueue().enqueue(tag).outcome()
+        #expect(failed.error != nil)
+        #expect(tag.undo(after: failed.changes) == .setTags([TagChange(url: a, old: ["Red"], new: [])]))
+        #expect(tag.undo(after: []) == nil)
     }
 
     @Test func applyToAllAsksOnce() async throws {
