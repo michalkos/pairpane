@@ -103,6 +103,7 @@ extension FileBrowser {
             case .quickLook: (title, action) = ("Quick Look", #selector(Actions.toggleQuickLook(_:)))
             case .getInfo: (title, action) = ("Get Info", #selector(Actions.getInfo(_:)))
             case .rename: (title, action) = ("Rename", #selector(Actions.renameSelection(_:)))
+            case .extract: (title, action) = ("Extract", #selector(Actions.extract(_:)))
             case .compress: (title, action) = ("Compress", #selector(Actions.compress(_:)))
             case .compressWithPassword: (title, action) = ("Compress with Password…", #selector(Actions.compressWithPassword(_:)))
             case .copy: (title, action) = ("Copy", #selector(Actions.copy(_:)))

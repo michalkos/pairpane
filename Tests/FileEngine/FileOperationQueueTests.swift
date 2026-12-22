@@ -194,6 +194,7 @@ struct FileOperationQueueTests {
         #expect(FileOperation.symlink([a], into: b).undo(after: [FileMove(from: a, to: c)]) == .trash([c]))
         #expect(FileOperation.newFolder(in: b).undo(after: [FileMove(from: c, to: c)]) == .trash([c]))
         #expect(FileOperation.newFile(in: b).undo(after: [FileMove(from: c, to: c)]) == .trash([c]))
+        #expect(FileOperation.extract([a]).undo(after: [FileMove(from: c, to: c)]) == .trash([c]))
         #expect(FileOperation.compress([a], password: "x").undo(after: [FileMove(from: c, to: c)]) == .trash([c]))
         #expect(FileOperation.move([a], into: b).undo(after: [FileMove(from: a, to: c)]) == .restore([FileMove(from: c, to: a)]))
         #expect(FileOperation.trash([a]).undo(after: [FileMove(from: a, to: c)]) == .restore([FileMove(from: c, to: a)]))

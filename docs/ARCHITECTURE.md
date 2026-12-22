@@ -101,7 +101,7 @@ FileBrowser / sidebar ─perform(FileOperation)─▶ FileOperationsController (
 ```
 
 - `FileOperation` is a `Sendable` enum (copy, move, rename, trash, delete, new folder/file, restore,
-  compress). Views and the sidebar never touch the filesystem; they get a `perform(FileOperation)`
+  compress, extract). Views and the sidebar never touch the filesystem; they get a `perform(FileOperation)`
   closure.
 - The Trash is a plain `.folder(Trash.home)` location; `PaneState.isTrash` turns Move to Trash into Put Back
   (a `restore` to the locations `Trash.originalLocations` reads from Finder's Put Back records in the Trash's

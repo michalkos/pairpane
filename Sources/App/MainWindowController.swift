@@ -821,6 +821,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         InfoWindowController.show(selectionOrFolder) { sidebarStore.availableTags }
     }
 
+    /// Extracts each selected archive next to itself; encrypted ones ask for their password.
+    @objc func extract(_ sender: Any?) { fileOperations.perform(.extract(selectedURLs), in: workspaceState) }
     /// Zips the selection next to it (`Name.zip`, `Archive.zip` for several items).
     @objc func compress(_ sender: Any?) { fileOperations.perform(.compress(selectedURLs), in: workspaceState) }
     /// ⌥ alternate of Compress: asks for a password first and makes an encrypted zip.
@@ -985,6 +987,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         case #selector(openInTerminal(_:)), #selector(openInEditor(_:)): return folderForExternalApp != nil
         case #selector(renameSelection(_:)): return workspace.activeBrowser.selectedURLs.count == 1 && !isEditingText
         case #selector(moveToTrash(_:)), #selector(deleteImmediately(_:)): return hasSelection && !isEditingText
+        case #selector(extract(_:)):
+            return pane.currentURL != nil && !pane.isTrash && !isEditingText && FileContextMenu.canExtract(workspace.activeBrowser.selectedItems)
         case #selector(compress(_:)), #selector(compressWithPassword(_:)):
             return pane.currentURL != nil && !pane.isTrash && !isEditingText && Archive.folder(of: selectedURLs) != nil
         default: return true

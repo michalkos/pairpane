@@ -100,7 +100,7 @@ final class FileOperationsController {
         }
     }
 
-    /// Asks for a password (twice) in a sheet, warning that ZipCrypto is weak, then zips `urls` encrypted with it.
+    /// Asks for a password (twice) and the encryption in a sheet, then zips `urls` encrypted with it.
     /// Compress (Return) is enabled only while both fields hold the same password of 1 to `Archive.maxPasswordLength`
     /// bytes; Esc cancels.
     func askPasswordAndCompress(_ urls: [URL], in workspace: WorkspaceState) {
@@ -108,7 +108,7 @@ final class FileOperationsController {
         let alert = NSAlert()
         alert.messageText = "Compress \(Self.describe(urls)) with a password"
         alert.informativeText = """
-            The archive uses ZipCrypto, a weak encryption that’s easy to break. Don’t rely on it to protect sensitive files.
+            AES-256 is strong, but opening the archive takes Pairpane or another app that supports it, such as 7-Zip or Keka. ZipCrypto opens almost anywhere but is easy to break: don’t rely on it to protect sensitive files. Neither hides the names of the files.
 
             The password can be up to \(Archive.maxPasswordLength) bytes long (accented and non-Latin characters take 2 or more).
             """
@@ -120,7 +120,7 @@ final class FileOperationsController {
         alert.window.initialFirstResponder = matcher.password
         Task {
             guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return }
-            await run(.compress(urls, password: matcher.password.stringValue), in: workspace)
+            await run(.compress(urls, password: matcher.password.stringValue, encryption: matcher.encryption), in: workspace)
         }
     }
 
@@ -180,6 +180,8 @@ final class FileOperationsController {
         let job = await queue.enqueue(operation) { [weak self] conflict in
             await self?.resolve(conflict, of: operation, offerApplyToAll: offerApplyToAll)
                 ?? ConflictDecision(resolution: .stop)
+        } resolvePassword: { [weak self] archive, isRetry in
+            await self?.askPassword(for: archive, isRetry: isRetry)
         }
         let progress = OperationProgress(title: Self.title(for: operation)) { job.cancel() }
         let updates = Task {
@@ -237,6 +239,25 @@ final class FileOperationsController {
         return ConflictDecision(resolution: resolution, applyToAll: alert.suppressionButton?.state == .on)
     }
 
+    // MARK: Password of an archive being extracted
+
+    /// Password sheet (on top of the progress sheet if it's showing); nil on Cancel (Esc).
+    private func askPassword(for archive: URL, isRetry: Bool) async -> String? {
+        guard !Task.isCancelled, let host = window?.attachedSheet ?? window else { return nil }
+        let alert = NSAlert()
+        alert.messageText = "“\(archive.lastPathComponent)” is protected with a password"
+        alert.informativeText = isRetry ? "That password is incorrect, or the archive is damaged. Try again." : "Enter the password to extract it."
+        alert.addButton(withTitle: "Extract")
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.placeholderString = "Password"
+        alert.accessoryView = field
+        alert.layout() // before setting the first responder, as in askPasswordAndCompress
+        alert.window.initialFirstResponder = field
+        guard await alert.beginSheetModal(for: host) == .alertFirstButtonReturn else { return nil }
+        return field.stringValue
+    }
+
     // MARK: Progress, errors, results
 
     private func presentProgress(_ progress: OperationProgress) -> NSWindow? {
@@ -279,7 +300,8 @@ final class FileOperationsController {
         case .newFolder: "Creating a folder"
         case .newFile: "Creating a file"
         case .restore(let moves): "Moving \(describe(moves.map(\.from))) back"
-        case .compress(let urls, _): "Compressing \(describe(urls))"
+        case .compress(let urls, _, _): "Compressing \(describe(urls))"
+        case .extract(let urls): "Extracting \(describe(urls))"
         case .setTags(let changes): "Tagging \(describe(changes.map(\.url)))"
         }
     }
@@ -295,7 +317,8 @@ final class FileOperationsController {
         case .newFolder: "Couldn’t create the folder"
         case .newFile: "Couldn’t create the file"
         case .restore(let moves): "Couldn’t move \(describe(moves.map(\.from))) back"
-        case .compress(let urls, _): "Couldn’t compress \(describe(urls))"
+        case .compress(let urls, _, _): "Couldn’t compress \(describe(urls))"
+        case .extract(let urls): "Couldn’t extract \(describe(urls))"
         case .setTags(let changes): "Couldn’t change the tags of \(describe(changes.map(\.url)))"
         }
     }
@@ -308,7 +331,7 @@ final class FileOperationsController {
 private extension FileOperation {
     var sources: [URL] {
         switch self {
-        case .copy(let urls, _), .move(let urls, _), .symlink(let urls, _), .trash(let urls), .delete(let urls), .compress(let urls, _): urls
+        case .copy(let urls, _), .move(let urls, _), .symlink(let urls, _), .trash(let urls), .delete(let urls), .compress(let urls, _, _), .extract(let urls): urls
         case .rename(let url, _): [url]
         case .newFolder, .newFile: []
         case .restore(let moves): moves.map(\.from)
@@ -328,6 +351,7 @@ private extension FileOperation {
         case .newFolder: "New Folder"
         case .newFile: "New File"
         case .compress: "Compress"
+        case .extract: "Extract"
         case .setTags: "Change Tags"
         }
     }
@@ -343,27 +367,38 @@ private extension FileOperation {
 
 // MARK: - Password sheet
 
-/// The password sheet's two secure fields; enables `button` only while they match and hold 1 to
+/// The Compress with Password sheet's two secure fields and encryption pop-up; enables `button` only while they match and hold 1 to
 /// `Archive.maxPasswordLength` bytes.
 @MainActor
 private final class PasswordMatcher: NSObject, NSTextFieldDelegate {
     let password = NSSecureTextField()
     let verify = NSSecureTextField()
-    let view = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 54))
+    let view = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 86))
+    private let encryptionPopUp = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 240, height: 26))
+    var encryption: Archive.Encryption { Archive.Encryption.allCases[encryptionPopUp.indexOfSelectedItem] }
     private let button: NSButton
 
     init(button: NSButton) {
         self.button = button
         super.init()
         button.isEnabled = false
-        for (field, placeholder, y) in [(password, "Password", 30.0), (verify, "Verify", 0.0)] {
+        for (field, placeholder, y) in [(password, "Password", 62.0), (verify, "Verify", 32.0)] {
             field.placeholderString = placeholder
             field.frame = NSRect(x: 0, y: y, width: 240, height: 24)
             field.delegate = self
             view.addSubview(field)
         }
+        encryptionPopUp.addItems(withTitles: Archive.Encryption.allCases.map {
+            switch $0 {
+            case .aes256: "AES-256 (strong)"
+            case .zipCrypto: "ZipCrypto (weak, most compatible)"
+            }
+        })
+        encryptionPopUp.setAccessibilityLabel("Encryption")
+        view.addSubview(encryptionPopUp)
         password.nextKeyView = verify
-        verify.nextKeyView = password
+        verify.nextKeyView = encryptionPopUp
+        encryptionPopUp.nextKeyView = password
     }
 
     func controlTextDidChange(_ notification: Notification) {

@@ -43,6 +43,7 @@ enum MainMenu {
             .keyEquivalentModifierMask = []
         fileMenu.addItem(withTitle: "Quick Look", action: #selector(MainWindowController.toggleQuickLook(_:)), keyEquivalent: "y")
         fileMenu.addItem(withTitle: "Get Info", action: #selector(MainWindowController.getInfo(_:)), keyEquivalent: "i")
+        fileMenu.addItem(withTitle: "Extract", action: #selector(MainWindowController.extract(_:)), keyEquivalent: "")
         fileMenu.addItem(withTitle: "Compress", action: #selector(MainWindowController.compress(_:)), keyEquivalent: "")
             .keyEquivalentModifierMask = []
         let compressWithPassword = fileMenu.addItem(

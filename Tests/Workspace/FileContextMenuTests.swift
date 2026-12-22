@@ -36,6 +36,13 @@ struct FileContextMenuTests {
         ])
     }
 
+    @Test func extractIsForArchivesOnly() {
+        #expect(FileContextMenu.entries(for: [Self.item("a.zip"), Self.item("b.tar.gz")], isDual: false).contains(.extract))
+        #expect(!FileContextMenu.canExtract([Self.item("a.zip"), Self.item("b.txt")]))
+        #expect(!FileContextMenu.canExtract([Self.item("folder.zip", folder: true)]))
+        #expect(!FileContextMenu.canExtract([]))
+    }
+
     @Test func virtualFolderAddsShowInEnclosingFolder() {
         let entries = FileContextMenu.entries(for: [Self.item("a.txt")], isDual: false, isVirtual: true)
         #expect(entries.prefix(4) == [.open, .openWith, .showInEnclosingFolder, .quickLook])

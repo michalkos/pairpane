@@ -18,8 +18,10 @@ enum FileOperation: Sendable, Equatable {
     /// Moves each item to exactly `to` (undo of move/rename/trash); fails if `to` is taken.
     case restore([FileMove])
     /// Zips the items (all in one folder) into `Name.zip` / `Archive.zip` next to them, encrypted
-    /// (ZipCrypto) with `password` if given. See `Archive`.
-    case compress([URL], password: String? = nil)
+    /// with `password` if given. See `Archive`.
+    case compress([URL], password: String? = nil, encryption: Archive.Encryption = .aes256)
+    /// Extracts each archive next to itself. See `Archive.extract`.
+    case extract([URL])
     /// Sets each item's Finder tags (`TagChange.new`); undone by setting `old` back.
     case setTags([TagChange])
 }
@@ -42,7 +44,7 @@ struct TagChange: Sendable, Equatable {
 }
 
 /// An item an operation produced: `from` is its source (a copy's original, a moved/renamed/trashed
-/// item's old location), `to` the resulting item. For a new folder/file or archive both are the new item.
+/// item's old location), `to` the resulting item. For a new folder/file, archive or extracted item both are the new item.
 struct FileMove: Sendable, Equatable {
     let from: URL
     let to: URL
@@ -50,11 +52,11 @@ struct FileMove: Sendable, Equatable {
 
 extension FileOperation {
     /// The operation that reverts this one, given the `FileMove`s it produced; nil if there's nothing
-    /// to undo or it can't be undone (delete). Copies, symlinks, new folders/files and archives go to the Trash, like Finder's undo.
+    /// to undo or it can't be undone (delete). Copies, symlinks, new folders/files, archives and extracted items go to the Trash, like Finder's undo.
     /// `changes` may cover only the first items, if the operation was stopped or failed partway.
     func undo(after changes: [FileMove]) -> FileOperation? {
         switch self {
-        case .copy, .symlink, .newFolder, .newFile, .compress:
+        case .copy, .symlink, .newFolder, .newFile, .compress, .extract:
             return changes.isEmpty ? nil : .trash(changes.map(\.to))
         case .move, .rename, .trash, .restore:
             let moves = changes.filter { $0.from != $0.to }.map { FileMove(from: $0.to, to: $0.from) }
@@ -93,6 +95,10 @@ struct ConflictDecision: Sendable, Equatable {
 /// Asked once per conflict (unless a previous answer had `applyToAll`). Called off the main actor.
 typealias ConflictResolver = @Sendable (FileConflict) async -> ConflictDecision
 
+/// Asked for the password of an encrypted archive being extracted, again (`isRetry`) after a wrong one; nil stops
+/// the operation. Called off the main actor.
+typealias PasswordResolver = @Sendable (_ archive: URL, _ isRetry: Bool) async -> String?
+
 struct FileOperationProgress: Sendable, Equatable {
     var completedItems = 0
     var totalItems = 0
@@ -116,8 +122,8 @@ enum FileOperationError: Error, Equatable {
     case copyFailed(URL, POSIXErrorCode)
     /// "Replace" put the new item in place but couldn't (fully) delete the old one, now at `leftover`.
     case replacedItemNotDeleted(URL, leftover: URL)
-    /// `ditto`/`zip` failed, with the reason (their last line of output).
-    case compressFailed(String)
+    /// Compressing or extracting failed, with the reason (usually the tool's last line of output).
+    case archiveFailed(String)
 }
 
 extension FileOperationError: LocalizedError {
@@ -129,7 +135,7 @@ extension FileOperationError: LocalizedError {
         case .replaceWouldDeleteSource(let url): "“\(url.lastPathComponent)” can’t be replaced because it contains the item being moved, copied or linked."
         case .copyFailed(let url, let code): "“\(url.lastPathComponent)” couldn’t be copied: \(String(cString: strerror(code.rawValue)))."
         case .replacedItemNotDeleted(let url, let leftover): "“\(url.lastPathComponent)” was replaced, but the old item couldn’t be deleted. What’s left of it is in the same folder, hidden, as “\(leftover.lastPathComponent)”."
-        case .compressFailed(let reason): reason
+        case .archiveFailed(let reason): reason
         }
     }
 }
@@ -183,10 +189,12 @@ actor FileOperationQueue {
         runner = FileOperationRunner(isSameVolume: isSameVolume, trashItem: trashItem)
     }
 
-    /// Queues `operation` behind all previously queued ones. `resolveConflict` defaults to `.stop`.
+    /// Queues `operation` behind all previously queued ones. `resolveConflict` defaults to `.stop`, and
+    /// `resolvePassword` to stopping, too.
     func enqueue(
         _ operation: FileOperation,
-        resolveConflict: @escaping ConflictResolver = { _ in ConflictDecision(resolution: .stop) }
+        resolveConflict: @escaping ConflictResolver = { _ in ConflictDecision(resolution: .stop) },
+        resolvePassword: @escaping PasswordResolver = { _, _ in nil }
     ) -> FileOperationJob {
         let (stream, continuation) = AsyncStream.makeStream(
             of: FileOperationProgress.self, bufferingPolicy: .bufferingNewest(1)
@@ -195,7 +203,7 @@ actor FileOperationQueue {
         let task = Task<FileOperationOutcome, Never> {
             defer { continuation.finish() }
             await previous?.value
-            return await runner.run(operation, resolveConflict: resolveConflict) { continuation.yield($0) }
+            return await runner.run(operation, resolvePassword: resolvePassword, resolveConflict: resolveConflict) { continuation.yield($0) }
         }
         tail = Task { _ = await task.value }
         return FileOperationJob(operation: operation, progress: stream, task: task)
@@ -210,13 +218,14 @@ struct FileOperationRunner: Sendable {
     @concurrent
     func run(
         _ operation: FileOperation,
+        resolvePassword: PasswordResolver,
         resolveConflict: ConflictResolver,
         report: @Sendable (FileOperationProgress) -> Void
     ) async -> FileOperationOutcome {
         var outcome = FileOperationOutcome()
         do {
             try Task.checkCancellation()
-            try await perform(operation, resolveConflict: resolveConflict, report: report, changes: &outcome.changes)
+            try await perform(operation, resolvePassword: resolvePassword, resolveConflict: resolveConflict, report: report, changes: &outcome.changes)
         } catch {
             outcome.error = error
         }
@@ -226,6 +235,7 @@ struct FileOperationRunner: Sendable {
     /// Appends each item to `changes` as it's completed, so they're known if a later one throws.
     private func perform(
         _ operation: FileOperation,
+        resolvePassword: PasswordResolver,
         resolveConflict: ConflictResolver,
         report: @Sendable (FileOperationProgress) -> Void,
         changes: inout [FileMove]
@@ -277,10 +287,21 @@ struct FileOperationRunner: Sendable {
             try Data().write(to: url, options: .withoutOverwriting)
             report(FileOperationProgress(completedItems: 1, totalItems: 1, currentItem: url))
             changes.append(FileMove(from: url, to: url))
-        case .compress(let urls, let password):
+        case .compress(let urls, let password, let encryption):
             guard !urls.isEmpty else { return }
-            let archive = try await Archive.create(urls, password: password, report: report)
+            let archive = try await Archive.create(urls, password: password, encryption: encryption, report: report)
             changes.append(FileMove(from: archive, to: archive))
+        case .extract(let archives):
+            var progress = FileOperationProgress(totalItems: archives.count)
+            for archive in archives {
+                try Task.checkCancellation()
+                progress.currentItem = archive
+                report(progress)
+                let item = try await Archive.extract(archive, resolvePassword: resolvePassword)
+                changes.append(FileMove(from: item, to: item))
+                progress.completedItems += 1
+                report(progress)
+            }
         case .setTags(let tagChanges):
             for change in tagChanges {
                 try Task.checkCancellation()
@@ -537,7 +558,8 @@ struct FileOperationRunner: Sendable {
         return idA.isEqual(idB)
     }
 
-    private static func freeDestination(for source: URL, in folder: URL) -> URL {
+    /// `source`'s name in `folder`, or the next free one (`keepBothName`).
+    static func freeDestination(for source: URL, in folder: URL) -> URL {
         let values = try? source.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
         let isPlainFolder = (values?.isDirectory ?? false) && !(values?.isPackage ?? false)
         let name = keepBothName(for: source.lastPathComponent, splitExtension: !isPlainFolder) {
