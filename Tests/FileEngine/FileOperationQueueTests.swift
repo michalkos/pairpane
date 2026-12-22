@@ -260,6 +260,62 @@ struct FileOperationQueueTests {
         #expect(recorder.conflicts.isEmpty)
     }
 
+    /// The same item reached via another path isn't a conflict: "Replace" would delete the source itself.
+    @Test(arguments: ["folder", "aliased", "case"], ["copy", "move", "symlink"])
+    func itemsAlreadyInTheFolderAreNeverReplaced(path: String, kind: String) async throws {
+        let sub = try dir.folder("src/sub")
+        try dir.file("src/sub/a.txt", contents: "keep")
+        let source: URL
+        switch path {
+        case "folder": source = sub // with a trailing slash, as listings give it
+        case "aliased":
+            let alias = dir.url.appending(path: "alias")
+            try fm.createSymbolicLink(atPath: alias.path, withDestinationPath: src.path)
+            source = alias.appending(path: "sub")
+        default:
+            source = dir.url.appending(path: "SRC/sub")
+            guard fm.fileExists(atPath: source.path) else { return } // case-sensitive volume
+        }
+        let operation: FileOperation = switch kind {
+        case "copy": .copy([source], into: src)
+        case "move": .move([source], into: src)
+        default: .symlink([source], into: src)
+        }
+        let recorder = Recorder()
+        let result = try await FileOperationQueue()
+            .enqueue(operation, resolveConflict: recorder.resolver(.init(resolution: .replace)))
+            .result()
+        #expect(recorder.conflicts.isEmpty)
+        #expect(result.map(\.lastPathComponent) == (kind == "move" ? [] : ["sub 2"]))
+        #expect(contents(sub.appending(path: "a.txt")) == "keep")
+    }
+
+    @Test func hardLinkInAnotherFolderIsAnOrdinaryConflict() async throws {
+        let a = try dir.file("src/a.txt", contents: "x")
+        try fm.linkItem(at: a, to: dst.appending(path: "a.txt"))
+        let recorder = Recorder()
+        _ = try await FileOperationQueue()
+            .enqueue(.copy([a], into: dst), resolveConflict: recorder.resolver(.init(resolution: .replace)))
+            .result()
+        #expect(recorder.conflicts.count == 1)
+        #expect(contents(a) == "x" && contents(dst.appending(path: "a.txt")) == "x")
+    }
+
+    @Test func containmentIsRecognizedThroughAliasedPaths() async throws {
+        let inner = try dir.file("dst/x/x", contents: "keep")
+        let alias = dir.url.appending(path: "alias")
+        try fm.createSymbolicLink(atPath: alias.path, withDestinationPath: dst.path)
+        let replace = Recorder().resolver(.init(resolution: .replace))
+        await #expect(throws: FileOperationError.replaceWouldDeleteSource(dst.appending(path: "x"))) {
+            try await FileOperationQueue().enqueue(.move([alias.appending(path: "x/x")], into: dst), resolveConflict: replace).result()
+        }
+        let folder = dst.appending(path: "x")
+        await #expect(throws: FileOperationError.destinationInsideSource(folder)) {
+            try await FileOperationQueue().enqueue(.copy([folder], into: alias.appending(path: "x"))).result()
+        }
+        #expect(contents(inner) == "keep")
+    }
+
     // MARK: Symlinks
 
     private func linkTarget(_ url: URL) throws -> String {

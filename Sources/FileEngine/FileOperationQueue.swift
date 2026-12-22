@@ -306,18 +306,17 @@ struct FileOperationRunner: Sendable {
             defer { progress.completedItems += 1; report(progress) }
 
             var destination = folder.appending(path: source.lastPathComponent)
-            let folderPath = folder.standardizedFileURL.path, sourcePath = source.standardizedFileURL.path
             if kind == .symlink {
                 // A link can be made to anything, so check before "Replace" deletes something for a dangling one.
                 // (Unlike a copy, a link to a folder may sit inside that folder.)
                 guard Self.exists(source) else {
                     throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: source.path])
                 }
-            } else if folderPath == sourcePath || folderPath.hasPrefix(sourcePath + "/") {
+            } else if Self.contains(source, folder) {
                 throw FileOperationError.destinationInsideSource(source)
             }
             if Self.exists(destination) {
-                if destination.standardizedFileURL == source.standardizedFileURL {
+                if Self.isSameEntry(source, destination) {
                     // Moving into its own folder is a no-op; copying there duplicates (Finder's ⌘D), linking adds a link beside it.
                     if kind == .move { continue }
                     destination = Self.freeDestination(for: source, in: folder)
@@ -332,7 +331,7 @@ struct FileOperationRunner: Sendable {
                     }
                     switch resolution {
                     case .replace:
-                        if sourcePath.hasPrefix(destination.standardizedFileURL.path + "/") {
+                        if Self.contains(destination, source.deletingLastPathComponent()) {
                             throw FileOperationError.replaceWouldDeleteSource(destination)
                         }
                         try FileManager.default.removeItem(at: destination)
@@ -451,6 +450,40 @@ struct FileOperationRunner: Sendable {
     static func exists(_ url: URL) -> Bool {
         var info = stat()
         return lstat(url.path, &info) == 0
+    }
+
+    /// What's at a path itself (a symlink isn't followed), however the path is spelled.
+    private struct EntryID: Equatable {
+        let device: dev_t
+        let inode: ino_t
+
+        init?(_ path: String) {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return nil }
+            (device, inode) = (info.st_dev, info.st_ino)
+        }
+    }
+
+    /// Whether both URLs name one directory entry, even via different paths (symlinked parent folder, letter
+    /// case, trailing slash). Hard links in different folders are separate entries: deleting one keeps the other.
+    private static func isSameEntry(_ a: URL, _ b: URL) -> Bool {
+        guard let id = EntryID(a.path), id == EntryID(b.path) else { return false }
+        let parents = [a, b].map { EntryID($0.deletingLastPathComponent().resolvingSymlinksInPath().path) }
+        return parents[0] != nil && parents[0] == parents[1]
+    }
+
+    /// Whether `item` is `folder` or one of its ancestors, along the path as given (which may go through
+    /// a symlink that is `item`) or with symlinks resolved.
+    private static func contains(_ item: URL, _ folder: URL) -> Bool {
+        guard let id = EntryID(item.path) else { return false }
+        return [folder.standardizedFileURL, folder.resolvingSymlinksInPath()].contains { url in
+            var path = url.path
+            while path != "/", !path.isEmpty {
+                if EntryID(path) == id { return true }
+                path = (path as NSString).deletingLastPathComponent
+            }
+            return false
+        }
     }
 
     private static func isSameFile(_ a: URL, _ b: URL) -> Bool {
