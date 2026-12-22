@@ -397,6 +397,37 @@ struct FileOperationQueueTests {
         #expect(contents(inner) == "keep")
     }
 
+    /// The source disappears while the conflict sheet is up: the existing item stays, with nothing left beside it.
+    @Test(arguments: ["copy", "move", "symlink"], [true, false])
+    func failedReplaceKeepsExistingItem(kind: String, sameVolume: Bool) async throws {
+        let a = try dir.file("src/a.txt", contents: "new")
+        try dir.file("dst/a.txt", contents: "old")
+        let operation: FileOperation = switch kind {
+        case "copy": .copy([a], into: dst)
+        case "move": .move([a], into: dst)
+        default: .symlink([a], into: dst)
+        }
+        let job = await FileOperationQueue(isSameVolume: { _, _ in sameVolume }).enqueue(operation) { _ in
+            try? FileManager.default.removeItem(at: a)
+            return ConflictDecision(resolution: .replace)
+        }
+        await #expect(throws: (any Error).self) { try await job.result() }
+        #expect(try names(dst) == ["a.txt"])
+        #expect(contents(dst.appending(path: "a.txt")) == "old")
+    }
+
+    @Test(arguments: [true, false])
+    func moveReplacesFolder(sameVolume: Bool) async throws {
+        try dir.file("src/x/new.txt")
+        try dir.file("dst/x/old.txt")
+        _ = try await FileOperationQueue(isSameVolume: { _, _ in sameVolume })
+            .enqueue(.move([src.appending(path: "x")], into: dst), resolveConflict: Recorder().resolver(.init(resolution: .replace)))
+            .result()
+        #expect(try names(src).isEmpty)
+        #expect(try names(dst) == ["x"])
+        #expect(try names(dst.appending(path: "x")) == ["new.txt"])
+    }
+
     @Test func stopAbortsRemainingItems() async throws {
         let a = try dir.file("src/a.txt", contents: "new")
         let b = try dir.file("src/b.txt")

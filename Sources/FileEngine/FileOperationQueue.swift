@@ -75,7 +75,7 @@ struct FileConflict: Sendable, Equatable {
 /// The user's answer to a `FileConflict`. `applyToAll` reuses it for the rest of the operation.
 struct ConflictDecision: Sendable, Equatable {
     enum Resolution: Sendable, Equatable {
-        /// Delete the existing item, then copy/move.
+        /// Copy/move, then delete the existing item (kept if the copy/move fails).
         case replace
         /// Copy/move under a free name (`name 2.ext`).
         case keepBoth
@@ -112,6 +112,8 @@ enum FileOperationError: Error, Equatable {
     /// "Replace" would delete a folder that contains the item being copied/moved/linked.
     case replaceWouldDeleteSource(URL)
     case copyFailed(URL, POSIXErrorCode)
+    /// "Replace" put the new item in place but couldn't (fully) delete the old one, now at `leftover`.
+    case replacedItemNotDeleted(URL, leftover: URL)
     /// `ditto`/`zip` failed, with the reason (their last line of output).
     case compressFailed(String)
 }
@@ -124,6 +126,7 @@ extension FileOperationError: LocalizedError {
         case .destinationInsideSource(let url): "“\(url.lastPathComponent)” can’t be put inside itself."
         case .replaceWouldDeleteSource(let url): "“\(url.lastPathComponent)” can’t be replaced because it contains the item being moved, copied or linked."
         case .copyFailed(let url, let code): "“\(url.lastPathComponent)” couldn’t be copied: \(String(cString: strerror(code.rawValue)))."
+        case .replacedItemNotDeleted(let url, let leftover): "“\(url.lastPathComponent)” was replaced, but the old item couldn’t be deleted. What’s left of it is in the same folder, hidden, as “\(leftover.lastPathComponent)”."
         case .compressFailed(let reason): reason
         }
     }
@@ -306,13 +309,9 @@ struct FileOperationRunner: Sendable {
             defer { progress.completedItems += 1; report(progress) }
 
             var destination = folder.appending(path: source.lastPathComponent)
-            if kind == .symlink {
-                // A link can be made to anything, so check before "Replace" deletes something for a dangling one.
-                // (Unlike a copy, a link to a folder may sit inside that folder.)
-                guard Self.exists(source) else {
-                    throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: source.path])
-                }
-            } else if Self.contains(source, folder) {
+            var replaces = false
+            // Unlike a copy, a link to a folder may sit inside that folder.
+            if kind != .symlink, Self.contains(source, folder) {
                 throw FileOperationError.destinationInsideSource(source)
             }
             if Self.exists(destination) {
@@ -334,7 +333,7 @@ struct FileOperationRunner: Sendable {
                         if Self.contains(destination, source.deletingLastPathComponent()) {
                             throw FileOperationError.replaceWouldDeleteSource(destination)
                         }
-                        try FileManager.default.removeItem(at: destination)
+                        replaces = true
                     case .keepBoth: destination = Self.freeDestination(for: source, in: folder)
                     case .skip: continue
                     case .stop: throw CancellationError()
@@ -342,22 +341,40 @@ struct FileOperationRunner: Sendable {
                 }
             }
 
-            switch method {
-            case .rename:
-                try FileManager.default.moveItem(at: source, to: destination)
-            case .clone:
-                try Self.copy(source, to: destination, clone: true)
-            case .copy:
-                let bytesBefore = progress.completedBytes
-                try Self.copy(source, to: destination, clone: false) { copied in
-                    progress.completedBytes = bytesBefore + copied
-                    report(progress)
+            // The replaced item is only set aside until the new one is in place, so a failure or cancel can bring it back.
+            let replaced = replaces ? folder.appending(path: ".pairpane-replaced-\(UUID().uuidString)") : nil
+            if let replaced { try FileManager.default.moveItem(at: destination, to: replaced) }
+            do {
+                switch method {
+                case .rename:
+                    try FileManager.default.moveItem(at: source, to: destination)
+                case .clone:
+                    try Self.copy(source, to: destination, clone: true)
+                case .copy:
+                    let bytesBefore = progress.completedBytes
+                    try Self.copy(source, to: destination, clone: false) { copied in
+                        progress.completedBytes = bytesBefore + copied
+                        report(progress)
+                    }
+                case .symlink:
+                    // A link can be made to anything; don't leave a dangling one.
+                    guard Self.exists(source) else {
+                        throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: source.path])
+                    }
+                    try FileManager.default.createSymbolicLink(atPath: destination.path, withDestinationPath: source.path)
                 }
-                if kind == .move { try FileManager.default.removeItem(at: source) }
-            case .symlink:
-                try FileManager.default.createSymbolicLink(atPath: destination.path, withDestinationPath: source.path)
+            } catch {
+                if let replaced { try FileManager.default.moveItem(at: replaced, to: destination) }
+                throw error
             }
+            var leftover: URL?
+            if let replaced {
+                do { try FileManager.default.removeItem(at: replaced) } catch { leftover = replaced }
+            }
+            // A move by copying: the source goes only once its copy is in place.
+            if kind == .move, method == .copy { try FileManager.default.removeItem(at: source) }
             results.append(FileMove(from: source, to: destination))
+            if let leftover { throw FileOperationError.replacedItemNotDeleted(destination, leftover: leftover) }
         }
         return results
     }
