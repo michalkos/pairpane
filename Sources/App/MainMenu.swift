@@ -88,6 +88,8 @@ enum MainMenu {
         let moveHere = editMenu.addItem(withTitle: "Move Items Here", action: #selector(MainWindowController.pasteByMoving(_:)), keyEquivalent: "v")
         moveHere.keyEquivalentModifierMask = [.option, .command]
         moveHere.isAlternate = true
+        editMenu.addItem(withTitle: "Paste as Symlink", action: #selector(MainWindowController.pasteAsSymlink(_:)), keyEquivalent: "v")
+            .keyEquivalentModifierMask = [.control, .command]
         editMenu.addItem(.separator())
         editMenu.addItem(withTitle: "Select All", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(.separator())

@@ -191,6 +191,7 @@ struct FileOperationQueueTests {
     @Test func undoOperations() {
         let a = URL(filePath: "/s/a"), b = URL(filePath: "/d/a"), c = URL(filePath: "/d/a 2")
         #expect(FileOperation.copy([a], into: b).undo(after: [FileMove(from: a, to: c)]) == .trash([c]))
+        #expect(FileOperation.symlink([a], into: b).undo(after: [FileMove(from: a, to: c)]) == .trash([c]))
         #expect(FileOperation.newFolder(in: b).undo(after: [FileMove(from: c, to: c)]) == .trash([c]))
         #expect(FileOperation.newFile(in: b).undo(after: [FileMove(from: c, to: c)]) == .trash([c]))
         #expect(FileOperation.compress([a], password: "x").undo(after: [FileMove(from: c, to: c)]) == .trash([c]))
@@ -257,6 +258,58 @@ struct FileOperationQueueTests {
             .result()
         #expect(result.map(\.lastPathComponent) == ["a 2.txt"])
         #expect(recorder.conflicts.isEmpty)
+    }
+
+    // MARK: Symlinks
+
+    private func linkTarget(_ url: URL) throws -> String {
+        try fm.destinationOfSymbolicLink(atPath: url.path)
+    }
+
+    @Test func symlinksFilesAndFoldersKeepingSources() async throws {
+        let a = try dir.file("src/a.txt", contents: "hello"), folder = try dir.folder("src/sub")
+        let result = try await crossVolumeQueue().enqueue(.symlink([a, folder], into: dst)).result()
+        #expect(result.map(\.lastPathComponent) == ["a.txt", "sub"])
+        #expect(try result.map(linkTarget) == [a.path, folder.path])
+        #expect(try names(src) == ["a.txt", "sub"])
+    }
+
+    @Test func symlinkIntoOwnFolderOrIntoTheLinkedFolder() async throws {
+        let a = try dir.file("src/a.txt")
+        let recorder = Recorder()
+        let result = try await FileOperationQueue()
+            .enqueue(.symlink([a, src], into: src), resolveConflict: recorder.resolver(.init(resolution: .stop)))
+            .result()
+        #expect(result.map(\.lastPathComponent) == ["a 2.txt", "src"])
+        #expect(try result.map(linkTarget) == [a.path, src.path])
+        #expect(recorder.conflicts.isEmpty)
+    }
+
+    @Test(arguments: [
+        (ConflictDecision.Resolution.replace, ["a.txt"], String?.some("a.txt")),
+        (.keepBoth, ["a 2.txt", "a.txt"], "a 2.txt"),
+        (.skip, ["a.txt"], String?.none),
+    ])
+    func symlinkConflictResolution(resolution: ConflictDecision.Resolution, expectedNames: [String], link: String?) async throws {
+        let a = try dir.file("src/a.txt", contents: "new")
+        try dir.file("dst/a.txt", contents: "old")
+        let result = try await FileOperationQueue()
+            .enqueue(.symlink([a], into: dst), resolveConflict: Recorder().resolver(.init(resolution: resolution)))
+            .result()
+        #expect(try names(dst) == expectedNames)
+        #expect(result.map(\.lastPathComponent) == (link.map { [$0] } ?? []))
+        #expect(try result.map(linkTarget) == result.map { _ in a.path })
+        #expect(contents(a) == "new")
+    }
+
+    @Test func symlinkToMissingItemFailsWithoutReplacing() async throws {
+        try dir.file("dst/gone.txt", contents: "keep")
+        let job = await FileOperationQueue().enqueue(
+            .symlink([src.appending(path: "gone.txt")], into: dst),
+            resolveConflict: Recorder().resolver(.init(resolution: .replace))
+        )
+        await #expect(throws: CocoaError.self) { try await job.result() }
+        #expect(contents(dst.appending(path: "gone.txt")) == "keep")
     }
 
     // MARK: Conflicts

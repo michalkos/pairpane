@@ -20,7 +20,7 @@ Pairpane keeps the parts of Finder that feel like the Mac (Quick Look, tags, nat
 | Browsing | List view with expandable folders and configurable columns, or an icon grid with thumbnails, set per pane. Breadcrumb path bar, type-to-select, Quick Look, folder sizes on demand, and live updates when files change on disk. |
 | Workspace | Tabs (⌘T), each with its own single or dual layout. The active pane follows keyboard focus (Tab switches). Customizable toolbar. |
 | Finding things | Inline name filter (⌘F, `/regex/` supported) and recursive search (⌥⌘F) that streams results with a path column. |
-| File operations | Copy, move, paste, rename, new folder or file, trash, delete, and compress (optionally with a password). Same-volume APFS copies are instant clones. Conflict and progress sheets. Undo and redo for all of these except Delete Immediately. |
+| File operations | Copy, move, paste (also as symlinks), rename, new folder or file, trash, delete, and compress (optionally with a password). Same-volume APFS copies are instant clones. Conflict and progress sheets. Undo and redo for all of these except Delete Immediately. |
 | Trash and volumes | Browse the Trash, Put Back, and Empty Trash. Connect to Server (⌘K) for SMB, NFS, AFP and WebDAV shares. Eject drives and shares (⌘E). |
 | Info | Get Info windows with editable permissions, owner, tags, and comments, plus Spotlight metadata. |
 | Integration | Can be set as the default file viewer, so "Show in Finder" in other apps goes to Pairpane. Includes Open With, Open in Terminal or Editor, Share, and the `pairpane` command-line tool. |

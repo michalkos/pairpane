@@ -9,7 +9,7 @@ enum FileContextMenu {
     enum Entry: Equatable {
         case open, openWith, openInOtherPane, openInNewTab, showInEnclosingFolder, quickLook, rename, copy, copyPath, share, copyToOtherPane, moveToOtherPane
         case getInfo, compress, compressWithPassword, tags, addToGroup, moveToTrash, deleteImmediately
-        case newFolder, newFile, paste, pasteByMoving, refresh
+        case newFolder, newFile, paste, pasteByMoving, pasteAsSymlink, refresh
         case separator
     }
 
@@ -20,7 +20,7 @@ enum FileContextMenu {
     /// `copyPath`, `compressWithPassword`, `pasteByMoving` and `deleteImmediately` are ⌥ alternates of the entry before them.
     static func entries(for selection: [FileItem], isDual: Bool, isVirtual: Bool = false) -> [Entry] {
         guard !selection.isEmpty else {
-            return [.newFolder, .newFile, .separator, .getInfo, .separator, .paste, .pasteByMoving, .separator, .refresh]
+            return [.newFolder, .newFile, .separator, .getInfo, .separator, .paste, .pasteByMoving, .pasteAsSymlink, .separator, .refresh]
         }
         let hasFolder = selection.contains(where: \.isFolder)
         var entries: [Entry] = hasFolder ? [.open, .openInOtherPane, .openInNewTab] : [.open, .openWith]

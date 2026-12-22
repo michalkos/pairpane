@@ -115,6 +115,7 @@ extension FileBrowser {
             case .newFile: (title, action) = ("New File", #selector(Actions.newFile(_:)))
             case .paste: (title, action) = ("Paste", #selector(Actions.paste(_:)))
             case .pasteByMoving: (title, action) = ("Move Items Here", #selector(Actions.pasteByMoving(_:)))
+            case .pasteAsSymlink: (title, action) = ("Paste as Symlink", #selector(Actions.pasteAsSymlink(_:)))
             case .refresh: (title, action) = ("Refresh", #selector(Actions.refresh(_:)))
             }
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")

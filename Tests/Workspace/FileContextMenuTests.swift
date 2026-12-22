@@ -11,7 +11,7 @@ struct FileContextMenuTests {
     }
 
     @Test func emptySpaceShowsFolderActions() {
-        #expect(FileContextMenu.entries(for: [], isDual: true) == [.newFolder, .newFile, .separator, .getInfo, .separator, .paste, .pasteByMoving, .separator, .refresh])
+        #expect(FileContextMenu.entries(for: [], isDual: true) == [.newFolder, .newFile, .separator, .getInfo, .separator, .paste, .pasteByMoving, .pasteAsSymlink, .separator, .refresh])
     }
 
     @Test func filesGetNoFolderOnlyEntries() {

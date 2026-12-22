@@ -223,8 +223,12 @@ final class FileOperationsController {
         alert.alertStyle = .warning
         let folder = FileManager.default.displayName(atPath: conflict.destination.deletingLastPathComponent().path)
         alert.messageText = "An item named “\(conflict.destination.lastPathComponent)” already exists in “\(folder)”."
-        let verb = if case .move = operation { "moving" } else { "copying" }
-        alert.informativeText = "Do you want to replace it with the one you’re \(verb)? Replacing deletes the existing item."
+        let replacement = switch operation {
+        case .move: "the one you’re moving"
+        case .symlink: "a symlink to the one you copied"
+        default: "the one you’re copying"
+        }
+        alert.informativeText = "Do you want to replace it with \(replacement)? Replacing deletes the existing item."
         var resolutions: [ConflictDecision.Resolution] = [.keepBoth, .replace]
         alert.addButton(withTitle: "Keep Both")
         alert.addButton(withTitle: "Replace").hasDestructiveAction = true
@@ -278,6 +282,7 @@ final class FileOperationsController {
         switch operation {
         case .copy(let urls, let folder): "Copying \(describe(urls)) to “\(folder.lastPathComponent)”"
         case .move(let urls, let folder): "Moving \(describe(urls)) to “\(folder.lastPathComponent)”"
+        case .symlink(let urls, let folder): "Linking \(describe(urls)) in “\(folder.lastPathComponent)”"
         case .trash(let urls): "Moving \(describe(urls)) to the Trash"
         case .delete(let urls): "Deleting \(describe(urls))"
         case .rename(let url, _): "Renaming “\(url.lastPathComponent)”"
@@ -293,6 +298,7 @@ final class FileOperationsController {
         switch operation {
         case .copy(let urls, _): "Couldn’t copy \(describe(urls))"
         case .move(let urls, _): "Couldn’t move \(describe(urls))"
+        case .symlink(let urls, _): "Couldn’t create a symlink to \(describe(urls))"
         case .trash(let urls): "Couldn’t move \(describe(urls)) to the Trash"
         case .delete(let urls): "Couldn’t delete \(describe(urls))"
         case .rename(let url, _): "Couldn’t rename “\(url.lastPathComponent)”"
@@ -312,7 +318,7 @@ final class FileOperationsController {
 private extension FileOperation {
     var sources: [URL] {
         switch self {
-        case .copy(let urls, _), .move(let urls, _), .trash(let urls), .delete(let urls), .compress(let urls, _): urls
+        case .copy(let urls, _), .move(let urls, _), .symlink(let urls, _), .trash(let urls), .delete(let urls), .compress(let urls, _): urls
         case .rename(let url, _): [url]
         case .newFolder, .newFile: []
         case .restore(let moves): moves.map(\.from)
@@ -325,6 +331,7 @@ private extension FileOperation {
         switch self {
         case .copy: "Copy"
         case .move, .restore: "Move"
+        case .symlink: "Paste as Symlink"
         case .rename: "Rename"
         case .trash: "Move to Trash"
         case .delete: "Delete"

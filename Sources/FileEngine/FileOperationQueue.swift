@@ -5,6 +5,8 @@ import Foundation
 enum FileOperation: Sendable, Equatable {
     case copy([URL], into: URL)
     case move([URL], into: URL)
+    /// Creates a symbolic link (absolute path) to each item in `into`; name conflicts resolve like a copy's.
+    case symlink([URL], into: URL)
     case rename(URL, to: String)
     case trash([URL])
     /// Permanently deletes the items (folders with their contents), bypassing the Trash.
@@ -48,10 +50,10 @@ struct FileMove: Sendable, Equatable {
 
 extension FileOperation {
     /// The operation that reverts this one, given the `FileMove`s it produced; nil if there's nothing
-    /// to undo or it can't be undone (delete). Copies, new folders/files and archives go to the Trash, like Finder's undo.
+    /// to undo or it can't be undone (delete). Copies, symlinks, new folders/files and archives go to the Trash, like Finder's undo.
     func undo(after changes: [FileMove]) -> FileOperation? {
         switch self {
-        case .copy, .newFolder, .newFile, .compress:
+        case .copy, .symlink, .newFolder, .newFile, .compress:
             return changes.isEmpty ? nil : .trash(changes.map(\.to))
         case .move, .rename, .trash, .restore:
             let moves = changes.filter { $0.from != $0.to }.map { FileMove(from: $0.to, to: $0.from) }
@@ -64,7 +66,7 @@ extension FileOperation {
     }
 }
 
-/// A copy/move destination that already exists.
+/// A copy/move/symlink destination that already exists.
 struct FileConflict: Sendable, Equatable {
     let source: URL
     let destination: URL
@@ -107,7 +109,7 @@ enum FileOperationError: Error, Equatable {
     case invalidName(String)
     /// Copying/moving a folder into itself or one of its subfolders.
     case destinationInsideSource(URL)
-    /// "Replace" would delete a folder that contains the item being copied/moved.
+    /// "Replace" would delete a folder that contains the item being copied/moved/linked.
     case replaceWouldDeleteSource(URL)
     case copyFailed(URL, POSIXErrorCode)
     /// `ditto`/`zip` failed, with the reason (their last line of output).
@@ -120,7 +122,7 @@ extension FileOperationError: LocalizedError {
         case .alreadyExists(let name): "The name “\(name)” is already taken. Please choose a different name."
         case .invalidName(let name): "“\(name)” can’t be used as a name. Names can’t be empty or contain “/” or “:”."
         case .destinationInsideSource(let url): "“\(url.lastPathComponent)” can’t be put inside itself."
-        case .replaceWouldDeleteSource(let url): "“\(url.lastPathComponent)” can’t be replaced because it contains the item being moved or copied."
+        case .replaceWouldDeleteSource(let url): "“\(url.lastPathComponent)” can’t be replaced because it contains the item being moved, copied or linked."
         case .copyFailed(let url, let code): "“\(url.lastPathComponent)” couldn’t be copied: \(String(cString: strerror(code.rawValue)))."
         case .compressFailed(let reason): reason
         }
@@ -195,9 +197,11 @@ struct FileOperationRunner: Sendable {
     ) async throws -> [FileMove] {
         switch operation {
         case .copy(let sources, let folder):
-            return try await transfer(sources, into: folder, move: false, resolveConflict: resolveConflict, report: report)
+            return try await transfer(sources, into: folder, as: .copy, resolveConflict: resolveConflict, report: report)
         case .move(let sources, let folder):
-            return try await transfer(sources, into: folder, move: true, resolveConflict: resolveConflict, report: report)
+            return try await transfer(sources, into: folder, as: .move, resolveConflict: resolveConflict, report: report)
+        case .symlink(let sources, let folder):
+            return try await transfer(sources, into: folder, as: .symlink, resolveConflict: resolveConflict, report: report)
         case .rename(let url, let name):
             return [FileMove(from: url, to: try rename(url, to: name))]
         case .trash(let urls):
@@ -271,20 +275,23 @@ struct FileOperationRunner: Sendable {
         }
     }
 
-    // MARK: Copy / move
+    // MARK: Copy / move / symlink
+
+    private enum TransferKind { case copy, move, symlink }
 
     private func transfer(
         _ sources: [URL],
         into folder: URL,
-        move: Bool,
+        as kind: TransferKind,
         resolveConflict: ConflictResolver,
         report: @Sendable (FileOperationProgress) -> Void
     ) async throws -> [FileMove] {
         // Only byte copies are sized up front: renames and clones finish without copying data.
         let canClone = Self.supportsCloning(folder)
         let methods = sources.map { source -> TransferMethod in
+            if kind == .symlink { return .symlink }
             guard isSameVolume(source, folder) else { return .copy }
-            return move ? .rename : canClone ? .clone : .copy
+            return kind == .move ? .rename : canClone ? .clone : .copy
         }
         var progress = FileOperationProgress(totalItems: sources.count)
         progress.totalBytes = zip(sources, methods).reduce(0) { $0 + ($1.1 == .copy ? Self.dataSize(of: $1.0) : 0) }
@@ -300,13 +307,19 @@ struct FileOperationRunner: Sendable {
 
             var destination = folder.appending(path: source.lastPathComponent)
             let folderPath = folder.standardizedFileURL.path, sourcePath = source.standardizedFileURL.path
-            if folderPath == sourcePath || folderPath.hasPrefix(sourcePath + "/") {
+            if kind == .symlink {
+                // A link can be made to anything, so check before "Replace" deletes something for a dangling one.
+                // (Unlike a copy, a link to a folder may sit inside that folder.)
+                guard Self.exists(source) else {
+                    throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: source.path])
+                }
+            } else if folderPath == sourcePath || folderPath.hasPrefix(sourcePath + "/") {
                 throw FileOperationError.destinationInsideSource(source)
             }
             if Self.exists(destination) {
                 if destination.standardizedFileURL == source.standardizedFileURL {
-                    // Moving into its own folder is a no-op; copying there duplicates (Finder's ⌘D).
-                    if move { continue }
+                    // Moving into its own folder is a no-op; copying there duplicates (Finder's ⌘D), linking adds a link beside it.
+                    if kind == .move { continue }
                     destination = Self.freeDestination(for: source, in: folder)
                 } else {
                     let resolution: ConflictDecision.Resolution
@@ -341,7 +354,9 @@ struct FileOperationRunner: Sendable {
                     progress.completedBytes = bytesBefore + copied
                     report(progress)
                 }
-                if move { try FileManager.default.removeItem(at: source) }
+                if kind == .move { try FileManager.default.removeItem(at: source) }
+            case .symlink:
+                try FileManager.default.createSymbolicLink(atPath: destination.path, withDestinationPath: source.path)
             }
             results.append(FileMove(from: source, to: destination))
         }
@@ -356,6 +371,8 @@ struct FileOperationRunner: Sendable {
         case clone
         /// Byte copy with progress (other volume, or no cloning); a move then deletes the source.
         case copy
+        /// Symbolic link to the source, on any volume.
+        case symlink
     }
 
     /// Copies `source` (file, folder or package, recursively, with metadata) via `copyfile(3)`.

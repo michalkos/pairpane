@@ -40,7 +40,7 @@ What the app can do today, grouped by area. User-facing: what you can do and how
 - Open a folder in the other pane (context menu, ⌥-click or middle-click in the sidebar).
 
 ## File operations
-- Copy (⌘C), Paste (⌘V), Move Items Here (⌥⌘V); Copy as Pathname (⌥⌘C; current folder when nothing is selected).
+- Copy (⌘C), Paste (⌘V), Move Items Here (⌥⌘V), Paste as Symlink (⌃⌘V; creates symbolic links to the copied items, with absolute paths); Copy as Pathname (⌥⌘C; current folder when nothing is selected).
 - New Folder (⇧⌘N) and New File (⌥⌘N, empty `untitled.txt`), both followed by inline rename.
 - Inline rename with Return (name stem pre-selected; Esc cancels).
 - Move to Trash (⌘⌫) with a confirmation sheet (Return to confirm, Esc to cancel). Delete Immediately… (⌥⌘⌫, hold ⌥ in the menu) asks for its own confirmation. Afterwards the row below the removed items is selected (or the one above, at the end of the list).
@@ -48,7 +48,7 @@ What the app can do today, grouped by area. User-facing: what you can do and how
 - File ▸ Eject “Name” (⌘E) ejects the drive or share holding the selected item, or else the active pane's folder; the pane then moves off the gone volume.
 - Empty Trash… (app menu, ⇧⌘⌫) asks for confirmation (with the item count), then permanently deletes everything in the Trash, including items trashed from other volumes (the Trash view lists only the startup disk's). Without Full Disk Access it explains how to grant it.
 - Compress (File menu, context menu): a zip next to the items, named like Finder's (`Name.zip`, `Archive.zip` for several, `… 2.zip` if taken). Hold ⌥ for Compress with Password…: asks for the password twice (up to 80 bytes) and makes an encrypted (ZipCrypto, weak) zip. Disabled in tag/search views.
-- Undo / Redo (⌘Z / ⇧⌘Z) for copy, move, rename, trash, new folder/file, compress. Delete Immediately can't be undone.
+- Undo / Redo (⌘Z / ⇧⌘Z) for copy, move, paste as symlink, rename, trash, new folder/file, compress. Delete Immediately can't be undone.
 - Conflict sheet: Keep Both, Replace, Skip, Stop, with "Apply to All" for multi-item operations.
 - Progress sheet with Cancel for operations longer than ~0.5s; results are selected afterwards.
 - Copies within one APFS volume are copy-on-write clones: near-instant and take no extra space until edited. Copies to another volume show byte progress.
@@ -59,7 +59,7 @@ What the app can do today, grouped by area. User-facing: what you can do and how
 
 ## Context menu (list and icons)
 - On items: Open, Open With ▸ (file and package selections), Open in Other Pane and Open in New Tab (folder selections), Show in Enclosing Folder (tag and search views: opens the item's folder in the pane with it selected), Quick Look, Get Info, Rename, Compress / Compress with Password… (⌥), Copy, Copy as Pathname (⌥), Share…, Copy/Move to Other Pane, Tags ▸ (the color tags, checked when the selection has them; choosing one adds it, or removes it if every item has it; undoable), Add to Group ▸, Move to Trash (Put Back in the Trash) / Delete Immediately (⌥).
-- On empty space: New Folder, New File, Get Info, Paste, Move Items Here (⌥), Refresh.
+- On empty space: New Folder, New File, Get Info, Paste, Move Items Here (⌥), Paste as Symlink, Refresh.
 
 ## Drag and drop
 - Drag between panes, onto folder rows or icons (an expanded folder also takes drops over its children), and onto sidebar rows. Same volume = move, other volume or ⌥ = copy, ⌘ = move. Dropping onto the Trash (its sidebar row or a pane showing it) moves the items to the Trash.

@@ -769,6 +769,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         fileOperations.perform(.move(FileDrop.fileURLs(on: .general), into: folder), in: workspaceState)
     }
 
+    /// ⌃⌘V: creates symbolic links to the pasteboard's files in the active pane's folder.
+    @objc func pasteAsSymlink(_ sender: Any?) {
+        guard let folder = workspaceState.activePane.currentURL else { return }
+        fileOperations.perform(.symlink(FileDrop.fileURLs(on: .general), into: folder), in: workspaceState)
+    }
+
     /// The selection, else the active pane's folder (none in a virtual folder).
     private var selectionOrFolder: [URL] {
         selectedURLs.isEmpty ? [workspaceState.activePane.currentURL].compactMap(\.self) : selectedURLs
@@ -965,7 +971,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         case #selector(copyToOtherPane(_:)), #selector(moveToOtherPane(_:)):
             return isDual && hasSelection && !isEditingText && workspaceState.inactivePane.currentURL != nil
                 && !workspaceState.inactivePane.isTrash
-        case #selector(paste(_:)), #selector(pasteByMoving(_:)):
+        case #selector(paste(_:)), #selector(pasteByMoving(_:)), #selector(pasteAsSymlink(_:)):
             return pane.currentURL != nil && !pane.isTrash
                 && NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
         case #selector(newFolder(_:)), #selector(newFile(_:)): return pane.currentURL != nil && !pane.isTrash
